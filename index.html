@@ -326,17 +326,21 @@ async function loadAvail(g,d){
   }catch(e){return null}
 }
 async function fetchQuestionZips(g,d,list,types){
-  const zs=[],skip=[],seen=new Set(),nm=t=>t.split(SEP).pop();
+  const zs=[],skip=[],nm=t=>t.split(SEP).pop(),un=t=>t.split(SEP)[0];
   const has=(t,ty)=>{if(!topicAvail||!topicAvail.has(qkey(t)))return true;const st=topicAvail.get(qkey(t));return st===null||st.has(ty)};
-  for(const ty of types){
-    let first=true;
-    for(const t of list){
-      if(!has(t,ty)){skip.push(nm(t)+' – '+QTN[ty]);continue}
-      let b64=null;
-      try{b64=await getDosya(qbase(g,d,t,ty))}catch(e){throw new UserErr('Soru dosyalarına ulaşılamadı. İnternet bağlantınızı kontrol edin.')}
-      if(!b64){skip.push(nm(t)+' – '+QTN[ty]);continue}
-      if(seen.has(ty+'|'+b64))continue;seen.add(ty+'|'+b64);
-      try{const zq=await JSZip.loadAsync(b64,{base64:true});if(!first)await stripIntro(zq,ty);first=false;zs.push(zq)}catch(e){throw new UserErr('Şu soru dosyası okunamadı: '+nm(t)+' – '+QTN[ty])}
+  const units=[];list.forEach(t=>{const u=un(t);if(!units.includes(u))units.push(u)});
+  for(const u of units){
+    const ut=list.filter(t=>un(t)===u),seen=new Set();
+    for(const ty of types){
+      let first=true;
+      for(const t of ut){
+        if(!has(t,ty)){skip.push(nm(t)+' – '+QTN[ty]);continue}
+        let b64=null;
+        try{b64=await getDosya(qbase(g,d,t,ty))}catch(e){throw new UserErr('Soru dosyalarına ulaşılamadı. İnternet bağlantınızı kontrol edin.')}
+        if(!b64){skip.push(nm(t)+' – '+QTN[ty]);continue}
+        if(seen.has(ty+'|'+b64))continue;seen.add(ty+'|'+b64);
+        try{const zq=await JSZip.loadAsync(b64,{base64:true});if(!first)await stripIntro(zq,ty);first=false;zq._unit=u;zq._ty=ty;zs.push(zq)}catch(e){throw new UserErr('Şu soru dosyası okunamadı: '+nm(t)+' – '+QTN[ty])}
+      }
     }
   }
   return {zs,skip};
@@ -545,6 +549,32 @@ const serDoc=d=>'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'+new 
 const rdPart=async(z,n)=>{const f=z.file(n);return f?await f.async('string'):null};
 const wval=(e,n)=>e?e.getAttributeNS(W,n):null;
 const wkids=(e,n)=>[...e.childNodes].filter(c=>c.localName===n&&c.namespaceURI===W);
+const UPAL=[
+ {d:'1F4E79',l:'DCE9F7',a:'2E86DE'},
+ {d:'0F766E',l:'D5F1EE',a:'14B8A6'},
+ {d:'5B2C83',l:'E9DDF5',a:'8E44AD'},
+ {d:'B45309',l:'FDE8D3',a:'F59E0B'},
+ {d:'2F7D32',l:'DDF1DD',a:'4CAF50'},
+ {d:'A61E4D',l:'FBDCE7',a:'E64980'}];
+/* Soru türü yönergesini ünitenin renginde açık tonlu, sol çizgili bir kutuya çevirir */
+function styleIntro(p,doc,pal){
+  const mk=n=>doc.createElementNS(W,'w:'+n),sv=(e,o)=>{for(const k in o)e.setAttributeNS(W,'w:'+k,o[k]);return e};
+  const old=wkids(p,'pPr')[0],np=mk('pPr');
+  np.appendChild(mk('keepNext'));
+  const bd=mk('pBdr');
+  bd.appendChild(sv(mk('left'),{val:'single',sz:'36',space:'6',color:pal.a}));
+  np.appendChild(bd);
+  np.appendChild(sv(mk('shd'),{val:'clear',color:'auto',fill:pal.l}));
+  np.appendChild(sv(mk('spacing'),{before:'160',after:'140'}));
+  np.appendChild(sv(mk('ind'),{left:'160',right:'80'}));
+  if(old)p.replaceChild(np,old);else p.insertBefore(np,p.firstChild);
+  for(const r of wkids(p,'r')){
+    let rp=wkids(r,'rPr')[0];if(!rp){rp=mk('rPr');r.insertBefore(rp,r.firstChild)}
+    ['b','bCs','i','iCs','color'].forEach(n=>wkids(rp,n).forEach(e=>rp.removeChild(e)));
+    const rf=wkids(rp,'rFonts')[0],ref=rf?rf.nextSibling:rp.firstChild;
+    rp.insertBefore(mk('b'),ref);rp.insertBefore(sv(mk('i'),{val:'0'}),ref);rp.insertBefore(sv(mk('color'),{val:pal.d}),ref);
+  }
+}
 async function insertQuestions(doc,out,qzs){
   const ph=[...doc.getElementsByTagNameNS(W,'p')].find(p=>/\{\{\s*SORULAR\s*\}\}/.test(tNodes(p).map(t=>t.textContent).join('')));
   if(!ph)throw new UserErr('Sınav şablonunda {{SORULAR}} yeri bulunamadı. Soruların gelmesini istediğiniz satıra {{SORULAR}} yazıp şablonu yeniden yükleyin.');
@@ -557,7 +587,7 @@ async function insertQuestions(doc,out,qzs){
   const ctHas=ext=>[...ctRoot.getElementsByTagName('Default')].some(x=>(x.getAttribute('Extension')||'').toLowerCase()===ext);
   const numRoot=()=>{if(!numDoc)numDoc=parse('<w:numbering xmlns:w="'+W+'"/>');numTouched=true;return numDoc.documentElement};
   const maxOf=(root,name,attr)=>Math.max(0,...wkids(root,name).map(e=>+wval(e,attr)||0));
-  const collected=[];
+  const collected=[];let lastUnit=null,uidx=-1;
   for(let fi=0;fi<qzs.length;fi++){
     const qz=qzs[fi],qtxt=await rdPart(qz,'word/document.xml');if(!qtxt)continue;
     const qdoc=parse(qtxt),nodes=[...bodyOf(qdoc).children].filter(e=>e.localName!=='sectPr');
@@ -626,7 +656,35 @@ async function insertQuestions(doc,out,qzs){
       };
       for(const id of used)await addSt(id);
     }
-    nodes.forEach(n=>collected.push(doc.importNode(n,true)));
+    if(qz._unit&&qz._unit!==lastUnit){
+      uidx++;
+      const pal=UPAL[uidx%UPAL.length];
+      const mkW=n=>doc.createElementNS(W,'w:'+n),sv=(e,o)=>{for(const k in o)e.setAttributeNS(W,'w:'+k,o[k]);return e};
+      const hp=mkW('p'),pPr=mkW('pPr');
+      pPr.appendChild(mkW('keepNext'));
+      if(lastUnit!==null)pPr.appendChild(mkW('pageBreakBefore'));
+      const bd=mkW('pBdr');
+      bd.appendChild(sv(mkW('top'),{val:'single',sz:'18',space:'5',color:pal.d}));
+      bd.appendChild(sv(mkW('left'),{val:'single',sz:'72',space:'8',color:pal.a}));
+      bd.appendChild(sv(mkW('bottom'),{val:'single',sz:'18',space:'5',color:pal.d}));
+      bd.appendChild(sv(mkW('right'),{val:'single',sz:'18',space:'8',color:pal.d}));
+      pPr.appendChild(bd);
+      pPr.appendChild(sv(mkW('shd'),{val:'clear',color:'auto',fill:pal.d}));
+      pPr.appendChild(sv(mkW('spacing'),{before:'120',after:'240'}));
+      pPr.appendChild(sv(mkW('ind'),{left:'200',right:'120'}));
+      hp.appendChild(pPr);
+      const hr=mkW('r'),rPr=mkW('rPr');
+      rPr.appendChild(mkW('b'));rPr.appendChild(sv(mkW('color'),{val:'FFFFFF'}));rPr.appendChild(sv(mkW('spacing'),{val:'20'}));rPr.appendChild(sv(mkW('sz'),{val:'30'}));hr.appendChild(rPr);
+      const ht=mkW('t');ht.setAttributeNS(XNS,'xml:space','preserve');ht.textContent=qz._unit.toLocaleUpperCase('tr');hr.appendChild(ht);hp.appendChild(hr);
+      collected.push(hp);lastUnit=qz._unit;
+    }
+    const upal=UPAL[Math.max(uidx,0)%UPAL.length],want=qz._ty&&QINTRO[qz._ty]?trn(QINTRO[qz._ty]):null;
+    let ni=0;
+    nodes.forEach(n=>{
+      const im=doc.importNode(n,true);
+      if(want&&ni<2&&im.localName==='p'&&trn(pText(im))===want)styleIntro(im,doc,upal);
+      ni++;collected.push(im);
+    });
   }
   const par=ph.parentNode;
   collected.forEach(n=>par.insertBefore(n,ph));par.removeChild(ph);
