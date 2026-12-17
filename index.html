@@ -726,6 +726,132 @@ async function build(vals,wk,qz){
 }
 function save(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000)}
 
+/* ---- Sınıf İçi Etkinlikler: PDF düzeni (her sayfada tek soru çeşidi) ---- */
+const PPAL=[['#0E5A73','#E3F2F6'],['#2F6B3C','#E8F3E6'],['#8A3B12','#FBEFE4'],['#4B2E83','#EFEAF8'],['#8C1C3A','#FAE9ED']];
+const PBAS={bosluk:'BOŞLUK DOLDURMA',dy:'DOĞRU – YANLIŞ',kisa:'KISA CEVAP',cs4:'ÇOKTAN SEÇMELİ',cs5:'ÇOKTAN SEÇMELİ',acik:'YORUM SORULARI',paragraf:'HATAYI BUL',esles:'EŞLEŞTİRME',karisik:'HARF AVI',cengel:'BULMACA',genel:'ETKİNLİK'};
+const PNUM=/^(?:\(\s*\)\s*)?(\d{1,3})\s*[.)]\s*([\s\S]*)$/;
+function pRuns(p){
+  let h='';
+  for(const r of p.getElementsByTagNameNS(W,'r')){
+    let t='';
+    for(const c of r.children){
+      if(c.localName==='t')t+=esc(c.textContent);
+      else if(c.localName==='tab')t+=' &emsp;';
+      else if(c.localName==='br'&&c.getAttributeNS(W,'type')!=='page')t+='<br>';
+    }
+    if(!t)continue;
+    const rp=wkids(r,'rPr')[0],on=n=>{const e=rp&&wkids(rp,n)[0];return e&&!['0','false','none'].includes(wval(e,'val'))};
+    if(on('b'))t='<b>'+t+'</b>';if(on('i'))t='<i>'+t+'</i>';if(on('u'))t='<u>'+t+'</u>';
+    const va=rp&&wkids(rp,'vertAlign')[0];if(va)t=wval(va,'val')==='superscript'?'<sup>'+t+'</sup>':'<sub>'+t+'</sub>';
+    h+=t;
+  }
+  return h;
+}
+function pTable(tbl){
+  const grid=[...tbl.getElementsByTagNameNS(W,'gridCol')].map(g=>+wval(g,'w')||1),sum=grid.reduce((a,b)=>a+b,0)||1;
+  const tp=wkids(tbl,'tblPr')[0],tb=tp&&wkids(tp,'tblBorders')[0],ts=tp&&wkids(tp,'tblStyle')[0];
+  const line=e=>e&&!['nil','none'].includes(wval(e,'val'));
+  const puzzle=grid.length>7;
+  const rows=wkids(tbl,'tr').map(tr=>'<tr>'+wkids(tr,'tc').map(tc=>{
+    const cp=wkids(tc,'tcPr')[0],cb=cp&&wkids(cp,'tcBorders')[0],span=cp&&wkids(cp,'gridSpan')[0];
+    const css=['top','left','bottom','right'].map(s=>{
+      const own=cb&&(wkids(cb,s)[0]||wkids(cb,s==='left'?'start':s==='right'?'end':s)[0]);
+      const def=tb&&(wkids(tb,s)[0]||wkids(tb,'insideH')[0]);
+      return (own?line(own):(line(def)||!!ts))?'border-'+s+':1px solid #222':''}).filter(Boolean).join(';');
+    return '<td'+(span?' colspan="'+wval(span,'val')+'"':'')+' style="'+css+'">'+wkids(tc,'p').map(p=>'<div>'+pRuns(p)+'</div>').join('')+'</td>';
+  }).join('')+'</tr>').join('');
+  const col=puzzle?'':'<colgroup>'+grid.map(g=>'<col style="width:'+(g/sum*100).toFixed(2)+'%">').join('')+'</colgroup>';
+  return '<table class="'+(puzzle?'bulmaca':'veri')+'">'+col+rows+'</table>';
+}
+async function pNodes(z){
+  const xml=await rdPart(z,'word/document.xml');if(!xml)return [];
+  return [...bodyOf(parse(xml)).children].filter(e=>e.localName!=='sectPr');
+}
+function pItems(ty,nodes){
+  const items=[];
+  for(const n of nodes){
+    if(n.localName!=='p')continue;
+    const text=pText(n).trim();
+    if(!text||!/[^…._\s]/.test(text)||(QINTRO[ty]&&trn(text)===trn(QINTRO[ty])))continue;
+    const m=text.match(PNUM);
+    if(m)items.push({no:m[1],lines:[m[2]]});
+    else if(items.length)items[items.length-1].lines.push(text);
+    else items.push({no:String(items.length+1),lines:[text]});
+  }
+  return items;
+}
+function pQuestion(lines){
+  return lines.map(l=>{
+    /* aynı satıra yazılmış şıkları ayırır */
+    return l.split(/\n|\t|\s+(?=[B-E]\)\s)/).map(x=>{const o=x.trim().match(/^([A-Ea-e])\)\s*([\s\S]*)$/);return o?'<div class="sik"><b>'+o[1].toUpperCase()+')</b> '+esc(o[2])+'</div>':'<div>'+esc(x)+'</div>'}).join('');
+  }).join('');
+}
+function pSection(ty,unit,uno,nodes){
+  const head='<thead><tr><th colspan="3"><div class="unite">'+esc(unit)+'</div><div class="tur">'+PBAS[ty]+'</div><div class="yonerge">'+esc(ty==='dy'?'Doğruysa D’yi, yanlışsa Y’yi yuvarlak içine alınız.':(QINTRO[ty]||''))+'</div></th></tr></thead>';
+  let body='';
+  if(['bosluk','dy','kisa','cs4','cs5','acik'].includes(ty)){
+    const it=pItems(ty,nodes);
+    if(ty==='cs4'||ty==='cs5'){
+      for(let i=0;i<it.length;i+=2)body+='<tr class="cift">'+[it[i],it[i+1]].map(q=>q?'<td colspan="'+(q===it[i]?2:1)+'"><div class="soruno">'+q.no+'. SORU</div>'+pQuestion(q.lines)+'</td>':'<td></td>').join('')+'</tr>';
+      return '<table class="bolum u'+uno+' test"><colgroup><col style="width:7%"><col style="width:43%"><col style="width:50%"></colgroup>'+head+'<tbody>'+body+'</tbody></table>';
+    }
+    body=it.map(q=>'<tr><td class="no">'+q.no+'</td><td'+(ty==='dy'?'':' colspan="2"')+'>'+pQuestion(q.lines)
+      +(ty==='kisa'?'<div class="cevap">Cevap: <span></span></div>':'')+(ty==='acik'?'<div class="satir"></div>'.repeat(4):'')+'</td>'
+      +(ty==='dy'?'<td class="dy"><i>D</i><i>Y</i></td>':'')+'</tr>').join('');
+  }else{
+    body=nodes.map(n=>{
+      if(n.localName==='tbl')return pTable(n);
+      if(n.localName!=='p')return '';
+      const t=pText(n).trim();
+      if(!t||(QINTRO[ty]&&trn(t)===trn(QINTRO[ty])))return '';
+      return '<p'+(/^(bulmaca|paragraf|[a-zçğ] kümesi)/i.test(t)||/kümesi$/i.test(t)?' class="ara"':'')+'>'+pRuns(n)+'</p>';
+    }).join('');
+    body='<tr class="serbest"><td colspan="3">'+body+'</td></tr>';
+  }
+  return '<table class="bolum u'+uno+'"><colgroup><col style="width:7%"><col style="width:80%"><col style="width:13%"></colgroup>'+head+'<tbody>'+body+'</tbody></table>';
+}
+async function pdfHtml(vals,qzs){
+  const units=[],secs=new Map();
+  for(const z of qzs){
+    const u=z._unit||'Etkinlik',ty=z._ty||'genel';
+    if(!units.includes(u))units.push(u);
+    const k=units.indexOf(u)+'|'+ty;
+    if(!secs.has(k))secs.set(k,{u,ty,nodes:[]});
+    secs.get(k).nodes.push(...await pNodes(z));
+  }
+  const info=[vals.OKUL_ADI,vals.SINIF&&vals.SINIF+'. Sınıf',vals.DERS].filter(Boolean).map(esc).join(' • ');
+  const other=Object.entries(vals).filter(([k,v])=>v&&!['OKUL_ADI','SINIF','DERS','KONULAR','DONEM','SINAV'].includes(k)).map(([k,v])=>'<div>'+esc(label(k))+': <b>'+esc(v)+'</b></div>').join('');
+  const css=`@page{size:A4;margin:12mm 12mm 14mm;@bottom-center{content:"Sayfa " counter(page);font:9pt sans-serif;color:#555}@bottom-right{content:"Başarılar";font:bold 9pt sans-serif;color:#1F3864}}
+*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}body{margin:0;font:12pt/1.35 Georgia,'Times New Roman',serif;color:#222}
+.kapak h1{text-align:center;color:#0E5A73;font-size:28pt;margin:18mm 0 4px}.kapak .alt{text-align:center;color:#555;margin-bottom:10mm}
+.ad{display:flex;gap:16px;border-bottom:2px solid #1F3864;padding-bottom:10px;font-weight:bold}.ad div{flex:1}
+.uk{display:flex;margin-top:10px;break-inside:avoid}.uk b{width:64px;text-align:center;color:#fff;font-size:24pt;padding:8px}.uk span{flex:1;padding:16px;font-weight:bold}
+.bolum{width:100%;border-collapse:collapse;break-before:page}thead{display:table-header-group}th{padding:0 0 6px;text-align:center}
+.unite{color:#fff;font-size:11pt;padding:6px}.tur{font-size:21pt;padding:6px 6px 2px}.yonerge{font-size:10pt;font-weight:normal;padding:0 8px 8px}
+tbody tr{break-inside:avoid}tbody tr.serbest{break-inside:auto}.bolum>tbody>tr>td{padding:7px 8px;vertical-align:middle;border-bottom:1.5px solid}
+.no{text-align:center;font-weight:bold;font-size:15pt}.dy{text-align:center;white-space:nowrap}.dy i{display:inline-block;width:25px;height:25px;line-height:22px;border:1.5px solid;border-radius:50%;margin:0 3px;font-style:normal;font-weight:bold}
+.bolum.test>tbody>tr>td{vertical-align:top}.soruno{font-size:9pt;font-weight:bold}.sik{font-size:11pt;margin-top:2px}
+.cevap{display:flex;margin-top:12px;color:#777;font-size:10pt}.cevap span{flex:1;border-bottom:1px dotted #999}.satir{height:28px;border-bottom:1px dotted #999}
+.serbest>td{border:0!important}.serbest p{margin:6px 0}.serbest p.ara{font-weight:bold;margin-top:14px;break-after:avoid}
+table.veri,table.bulmaca{border-collapse:collapse;margin:8px auto;break-inside:avoid}table.veri{width:100%;font-size:10.5pt}table.veri td{padding:3px 6px}
+table.bulmaca{table-layout:fixed}table.bulmaca td{width:26px;min-width:26px;height:26px;padding:1px 2px;font-size:7pt;vertical-align:top;line-height:1}`
+  +PPAL.map(([a,b],i)=>`.u${i} .unite{background:${a}}.u${i} .tur,.u${i} .no,.u${i} .soruno,.u${i} .sik b,.u${i} .dy,.u${i} .ara{color:${a}}.u${i} thead th{background:${b}}.u${i}>tbody>tr>td{border-color:${a}}.u${i} tbody tr:nth-child(even)>td{background:${b}}.u${i} tbody tr.serbest>td{background:none}.uk.u${i} b{background:${a}}.uk.u${i} span{background:${b};color:${a}}`).join('');
+  return '<!doctype html><html lang="tr"><head><meta charset="utf-8"><title>Etkinlik Kâğıdı</title><style>'+css+'</style></head><body>'
+    +'<section class="kapak"><h1>SORU ATÖLYESİ</h1><div class="alt">'+info+other+'</div><div class="ad"><div>Adı ve Soyadı:</div><div>Sınıfı / Şubesi:</div><div>Öğrenci No:</div></div>'
+    +units.map((u,i)=>'<div class="uk u'+(i%5)+'"><b>'+(i+1)+'</b><span>'+esc(u)+'</span></div>').join('')+'</section>'
+    +[...secs.values()].map(s=>pSection(s.ty,s.u,units.indexOf(s.u)%5,s.nodes)).join('')+'</body></html>';
+}
+/* Tarayıcının "PDF olarak kaydet" ekranını açar */
+async function printPdf(vals,qzs,name){
+  const html=await pdfHtml(vals,qzs);
+  document.getElementById('pdfFrame')?.remove();
+  const f=document.createElement('iframe');f.id='pdfFrame';f.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+  await new Promise(res=>{f.onload=res;f.srcdoc=html;document.body.appendChild(f)});
+  const old=document.title;document.title=name;
+  f.contentWindow.focus();f.contentWindow.print();
+  setTimeout(()=>{document.title=old},1500);
+}
+const goLabel=()=>{$('go').textContent=cur==='sinav-olustur'?'⬇ PDF olarak indir':'⬇ Word olarak indir'};
 $('go').onclick=async()=>{
   const b=$('go');b.disabled=true;b.textContent='Hazırlanıyor…';msg('ok','');msg('err','');
   try{
@@ -748,10 +874,15 @@ $('go').onclick=async()=>{
       }
     }
     const wk=$('wk')?+$('wk').value:0;
+    if(cur==='sinav-olustur'){
+      if(!qz)throw new UserErr('PDF için en az bir konu ve soru türü seçin.');
+      await printPdf(vals,qz,'Etkinlik_'+$('ksel').value+'-sinif_'+$('dsel').value);
+      msg('ok','✅ PDF ekranı açıldı. Hedef olarak “PDF olarak kaydet” seçin.'+note);
+    }else{
     save(await build(vals,wk,qz),cur+(SEC[cur].k?'_'+$('ksel').value+'-sinif':'')+(SEC[cur].ds?'_'+$('dsel').value:'')+(wk?'_'+wk+'-hafta':'')+'_hazir.docx');
-    msg('ok','✅ Belge hazırlandı ve indirildi.'+note);
+    msg('ok','✅ Belge hazırlandı ve indirildi.'+note);}
   }catch(e){msg('err',e instanceof UserErr?e.message:'Belge hazırlanırken bir hata oluştu.')}
-  b.disabled=false;b.textContent='⬇ Word olarak indir';
+  b.disabled=false;goLabel();
 };
 
 const nav=$('drawer');
@@ -1017,7 +1148,7 @@ async function openSec(id,sec){
   const ok=await loadTemplate(tid(id,g,d,dn,sn),sec.k&&g===6&&(!sec.ds||d==='dkab')&&!sec.sn?id:null);
   if(my!==seq)return;
   if(!ok){$('fields').innerHTML='';if(sec.sn){srcs={};renderForm(sec)}msg('err',sec.sn?'Etkinlik şablonu henüz yüklenmedi. Dosya Yükle ekranından Sınav şablonu olarak ekleyin.':sec.k?g+'. sınıf'+(sec.ds?' '+DERS[d]:'')+' için şablon henüz yüklenmedi.':'Bu bölümün şablonu henüz yüklenmedi.');return}
-  renderForm(sec);$('go').disabled=false;
+  renderForm(sec);$('go').disabled=false;goLabel();
 }
 function route(){
   const id=location.hash.slice(1),sec=SEC[id]&&!SEC[id].a?SEC[id]:undefined;
