@@ -822,7 +822,7 @@ async function pdfHtml(vals,qzs){
   const info=[vals.OKUL_ADI,vals.SINIF&&vals.SINIF+'. Sınıf',vals.DERS].filter(Boolean).map(esc).join(' • ');
   const other=Object.entries(vals).filter(([k,v])=>v&&!['OKUL_ADI','SINIF','DERS','KONULAR','DONEM','SINAV'].includes(k)).map(([k,v])=>'<div>'+esc(label(k))+': <b>'+esc(v)+'</b></div>').join('');
   const css=`@page{size:A4;margin:12mm 12mm 14mm;@bottom-center{content:"Sayfa " counter(page);font:9pt sans-serif;color:#555}@bottom-right{content:"Başarılar";font:bold 9pt sans-serif;color:#1F3864}}
-*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}body{margin:0;font:12pt/1.35 Georgia,'Times New Roman',serif;color:#222}
+*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}body{margin:0;font:12pt/1.35 Georgia,'Times New Roman','Amiri','Noto Naskh Arabic','Traditional Arabic',serif;color:#222}td,p,.sik{unicode-bidi:plaintext}
 .kapak h1{text-align:center;color:#0E5A73;font-size:28pt;margin:18mm 0 4px}.kapak .alt{text-align:center;color:#555;margin-bottom:10mm}
 .ad{display:flex;gap:16px;border-bottom:2px solid #1F3864;padding-bottom:10px;font-weight:bold}.ad div{flex:1}
 .uk{display:flex;margin-top:10px;break-inside:avoid}.uk b{width:64px;text-align:center;color:#fff;font-size:24pt;padding:8px}.uk span{flex:1;padding:16px;font-weight:bold}
@@ -835,7 +835,7 @@ tbody tr{break-inside:avoid}tbody tr.serbest{break-inside:auto}.bolum>tbody>tr>t
 .serbest>td{border:0!important}.serbest p{margin:6px 0}.serbest p.ara{font-weight:bold;margin-top:14px;break-after:avoid}
 table.veri,table.bulmaca{border-collapse:collapse;margin:8px auto;break-inside:avoid}table.veri{width:100%;font-size:10.5pt}table.veri td{padding:3px 6px}
 table.bulmaca{table-layout:fixed}table.bulmaca td{width:26px;min-width:26px;height:26px;padding:1px 2px;font-size:7pt;vertical-align:top;line-height:1}`
-  +PPAL.map(([a,b],i)=>`.u${i} .unite{background:${a}}.u${i} .tur,.u${i} .no,.u${i} .soruno,.u${i} .sik b,.u${i} .dy,.u${i} .ara{color:${a}}.u${i} thead th{background:${b}}.u${i}>tbody>tr>td{border-color:${a}}.u${i} tbody tr:nth-child(even)>td{background:${b}}.u${i} tbody tr.serbest>td{background:none}.uk.u${i} b{background:${a}}.uk.u${i} span{background:${b};color:${a}}`).join('');
+  +PPAL.map(([a,b],i)=>`.u${i} .unite{background:${a}}.u${i} .tur,.u${i} .no,.u${i} .soruno,.u${i} .sik b,.u${i} .dy,.u${i} .ara{color:${a}}.u${i} thead th{background:${b}}.u${i}>tbody>tr>td{border-color:${a}}.u${i}>tbody>tr:nth-child(even)>td{background:${b}}.u${i}>tbody>tr.serbest>td{background:none}.uk.u${i} b{background:${a}}.uk.u${i} span{background:${b};color:${a}}`).join('');
   return '<!doctype html><html lang="tr"><head><meta charset="utf-8"><title>Etkinlik Kâğıdı</title><style>'+css+'</style></head><body>'
     +'<section class="kapak"><h1>SORU ATÖLYESİ</h1><div class="alt">'+info+other+'</div><div class="ad"><div>Adı ve Soyadı:</div><div>Sınıfı / Şubesi:</div><div>Öğrenci No:</div></div>'
     +units.map((u,i)=>'<div class="uk u'+(i%5)+'"><b>'+(i+1)+'</b><span>'+esc(u)+'</span></div>').join('')+'</section>'
