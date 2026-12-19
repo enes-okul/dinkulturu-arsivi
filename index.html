@@ -138,7 +138,7 @@ footer{text-align:center;color:var(--muted);font-size:.78rem;margin-top:24px;lin
 
   <div class="card" id="fcard">
     <div id="fields"></div>
-    <div class="row"><button class="btn" id="go" disabled>⬇ Word olarak indir</button></div>
+    <div class="row" style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" id="go" disabled>⬇ Word olarak indir</button><button class="btn hide" id="goWord" disabled style="background:#fff;color:#1F3864;border:2px solid #1F3864">⬇ Word olarak indir</button></div>
     <div class="msg err hide" id="err"></div>
     <div class="msg ok hide" id="ok"></div>
   </div>
@@ -851,9 +851,11 @@ async function printPdf(vals,qzs,name){
   f.contentWindow.focus();f.contentWindow.print();
   setTimeout(()=>{document.title=old},1500);
 }
-const goLabel=()=>{$('go').textContent=cur==='sinav-olustur'?'⬇ PDF olarak indir':'⬇ Word olarak indir'};
-$('go').onclick=async()=>{
-  const b=$('go');b.disabled=true;b.textContent='Hazırlanıyor…';msg('ok','');msg('err','');
+const goLabel=()=>{const e=cur==='sinav-olustur';$('go').textContent=e?'⬇ PDF olarak indir':'⬇ Word olarak indir';$('goWord').classList.toggle('hide',!e)};
+$('go').onclick=()=>runGo(cur==='sinav-olustur'?'pdf':'word');
+$('goWord').onclick=()=>runGo('word');
+async function runGo(mode){
+  const b=$('go'),b2=$('goWord');b.disabled=true;b2.disabled=true;b.textContent='Hazırlanıyor…';msg('ok','');msg('err','');
   try{
     const vals={};
     document.querySelectorAll('#fields input').forEach(i=>{const k=i.dataset.key;vals[k]=i.value.replace(/\s*\n\s*/g,' ').trim();if(REMEMBER.includes(k))store.set(k,vals[k])});
@@ -874,7 +876,7 @@ $('go').onclick=async()=>{
       }
     }
     const wk=$('wk')?+$('wk').value:0;
-    if(cur==='sinav-olustur'){
+    if(cur==='sinav-olustur'&&mode==='pdf'){
       if(!qz)throw new UserErr('PDF için en az bir konu ve soru türü seçin.');
       await printPdf(vals,qz,'Etkinlik_'+$('ksel').value+'-sinif_'+$('dsel').value);
       msg('ok','✅ PDF ekranı açıldı. Hedef olarak “PDF olarak kaydet” seçin.'+note);
@@ -882,8 +884,8 @@ $('go').onclick=async()=>{
     save(await build(vals,wk,qz),cur+(SEC[cur].k?'_'+$('ksel').value+'-sinif':'')+(SEC[cur].ds?'_'+$('dsel').value:'')+(wk?'_'+wk+'-hafta':'')+'_hazir.docx');
     msg('ok','✅ Belge hazırlandı ve indirildi.'+note);}
   }catch(e){msg('err',e instanceof UserErr?e.message:'Belge hazırlanırken bir hata oluştu.')}
-  b.disabled=false;goLabel();
-};
+  b.disabled=false;b2.disabled=false;goLabel();
+}
 
 const nav=$('drawer');
 const navA=(k,v,sub)=>'<a href="#'+k+'" data-id="'+k+'"'+(sub?' class="sub"':'')+'><span>'+v.i+'</span>'+(sub||v.t)+'</a>';
@@ -1139,7 +1141,7 @@ async function loadMeta(id,legacy){
   return null;
 }
 async function openSec(id,sec){
-  const my=++seq;msg('err','');msg('ok','');zip=null;$('go').disabled=true;
+  const my=++seq;msg('err','');msg('ok','');zip=null;$('go').disabled=true;$('goWord').disabled=true;
   $('kwrap').classList.toggle('hide',!sec.k);$('dwrap').classList.toggle('hide',!sec.ds);$('swrap').classList.add('hide');
   const g=sec.k?+$('ksel').value:0,d=sec.ds?$('dsel').value:'',dn='',sn='';
   $('kcard').classList.toggle('hide',!sec.sn);$('tcard').classList.toggle('hide',!sec.sn);
@@ -1148,7 +1150,7 @@ async function openSec(id,sec){
   const ok=await loadTemplate(tid(id,g,d,dn,sn),sec.k&&g===6&&(!sec.ds||d==='dkab')&&!sec.sn?id:null);
   if(my!==seq)return;
   if(!ok){$('fields').innerHTML='';if(sec.sn){srcs={};renderForm(sec)}msg('err',sec.sn?'Etkinlik şablonu henüz yüklenmedi. Dosya Yükle ekranından Sınav şablonu olarak ekleyin.':sec.k?g+'. sınıf'+(sec.ds?' '+DERS[d]:'')+' için şablon henüz yüklenmedi.':'Bu bölümün şablonu henüz yüklenmedi.');return}
-  renderForm(sec);$('go').disabled=false;goLabel();
+  renderForm(sec);$('go').disabled=false;$('goWord').disabled=false;goLabel();
 }
 function route(){
   const id=location.hash.slice(1),sec=SEC[id]&&!SEC[id].a?SEC[id]:undefined;
